@@ -23,10 +23,14 @@ public sealed class AgentPipeline
     private readonly Guardrails.Guardrails _guardrails = new();
     // Com REDIS_CONNECTION (docker-compose), o budget é real no Redis;
     // sem a variável, cai para a versão em memória e roda em qualquer lugar.
+    // Orçamento por usuário/hora. Padrão generoso para demonstração;
+    // em produção, TOKEN_BUDGET é decisão de custo por plano/cliente.
+    private static readonly int TokenBudgetLimit =
+        int.TryParse(Environment.GetEnvironmentVariable("TOKEN_BUDGET"), out var limit) ? limit : 20_000;
     private readonly ITokenBudget _budget =
         Environment.GetEnvironmentVariable("REDIS_CONNECTION") is { Length: > 0 } redis
-            ? new RedisTokenBudget(redis, 2_000, TimeSpan.FromHours(1))
-            : new SlidingWindowTokenBudget(2_000, TimeSpan.FromHours(1));
+            ? new RedisTokenBudget(redis, TokenBudgetLimit, TimeSpan.FromHours(1))
+            : new SlidingWindowTokenBudget(TokenBudgetLimit, TimeSpan.FromHours(1));
     private readonly SemanticCache _cache = new();
     private readonly LlmRouter _router = new();
     private readonly McpToolServer _mcp = new();
@@ -87,10 +91,19 @@ public sealed class AgentPipeline
             : $"{input.SanitizedText}\n[contexto]\n" +
               string.Join("\n", chunks.Select(c => $"- ({c.Document.Title}) {c.Document.Text}"));
 
-        // Módulo 4 — agente do Microsoft Agent Framework
-        AIAgent agent = new FakeChatClient(decision.Route.ToString()).AsAIAgent(
-            instructions: "Você é um assistente de atendimento. Responda só com fatos do contexto ou das ferramentas. Se não souber, diga que não sabe e escale para humano.",
-            name: "Gabi",
+        // Módulo 4 — agente do Microsoft Agent Framework.
+        // USE_OLLAMA=true troca o modelo falso pelo Ollama local de verdade;
+        // o pipeline inteiro (guardrails, budget, cache, RAG) continua igual.
+        IChatClient chatClient =
+            Environment.GetEnvironmentVariable("USE_OLLAMA") == "true"
+                ? new OllamaChatClient(
+                    Environment.GetEnvironmentVariable("OLLAMA_URL") ?? "http://localhost:11434",
+                    Environment.GetEnvironmentVariable("OLLAMA_MODEL") ?? "llama3.2:3b")
+                : new FakeChatClient(decision.Route.ToString());
+        
+        AIAgent agent = chatClient.AsAIAgent(
+            instructions: "Você é um assistente de atendimento a clientes. Responda só com fatos do contexto ou das ferramentas. Se não souber, diga que não sabe e escale para humano.",
+            name: "Eva",
             tools: [AIFunctionFactory.Create(ConsultarStatus)]);
 
         var response = await agent.RunAsync(prompt);
@@ -110,8 +123,34 @@ public sealed class AgentPipeline
         return output.SanitizedText + $" [rota: {decision.Route} — {decision.Reason}]";
     }
 
+
+    /// <summary>
+    /// Versão streaming para a API: emite a resposta em pedaços (SSE).
+    /// Decisão de segurança: o guardrail de saída valida a resposta COMPLETA
+    /// antes do primeiro pedaço sair — streaming token a token do modelo
+    /// vazaria dado pessoal antes da validação. Em produção, a alternativa
+    /// é guardrail incremental com janela de retenção.
+    /// </summary>
+    public async IAsyncEnumerable<string> HandleMessageStreamAsync(
+        string messageId, 
+        string userId, 
+        string text, 
+        CancellationToken cancellationToken = default)
+    {
+        var answer = await HandleMessageAsync(messageId, userId, text);
+        foreach (var word in answer.Split(' '))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return word + " ";
+            await Task.Delay(10, cancellationToken);
+        }
+    }
+
     /// <summary>Módulos 7 + 8 — ferramenta irreversível via MCP só com aprovação humana.</summary>
-    public string RequestCardReissue(string userId, IReadOnlySet<string> scopes, bool humanApproves)
+    public string RequestCardReissue(
+        string userId, 
+        IReadOnlySet<string> scopes, 
+        bool humanApproves)
     {
         var approval = new ApprovalRequest(
             "reemitir_cartao",

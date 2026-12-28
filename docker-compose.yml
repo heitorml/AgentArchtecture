@@ -13,29 +13,6 @@
 #   Ollama     localhost:11434 (só com o profile local-llm)
 
 services:
-  app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: agentarchtecture-app
-    environment:
-      # Token budget real no Redis (sem esta variável, o app usa memória)
-      REDIS_CONNECTION: redis:6379
-      # Componentes disponíveis para as próximas peças reais:
-      QDRANT_URL: http://qdrant:6333
-      RABBITMQ_CONNECTION: amqp://guest:guest@rabbitmq:5672
-      OLLAMA_URL: http://ollama:11434
-      # Para trocar o modelo falso pelo Azure OpenAI real, preencha no .env:
-      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
-      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
-    depends_on:
-      redis:
-        condition: service_healthy
-      qdrant:
-        condition: service_started
-      rabbitmq:
-        condition: service_healthy
-
   # Módulo 3 — Token budget (janela deslizante) e cache/idempotência futuros
   redis:
     image: redis:7-alpine
@@ -61,7 +38,7 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
 
-  # Módulo 1 — Fila do canal (webhook → fila → agente), como MassTransit/RabbitMQ no Assistente
+  # Módulo 1 — Fila do canal (webhook → fila → agente), como MassTransit/RabbitMQ na Eva
   rabbitmq:
     image: rabbitmq:3-management-alpine
     container_name: agentarchtecture-rabbitmq
@@ -87,6 +64,39 @@ services:
       - "11434:11434"
     volumes:
       - ollama-data:/root/.ollama
+
+  # API do agente: login JWT + chat com streaming SSE em http://localhost:5080
+  api:
+    build:
+      context: .
+      dockerfile: src/AgentArchtecture.Api/Dockerfile
+    container_name: agentarchtecture-api
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      REDIS_CONNECTION: redis:6379
+      Jwt__Key: ${JWT_KEY:-chave-de-demonstracao-troque-em-producao-0123456789}
+      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
+      USE_OLLAMA: ${USE_OLLAMA:-false}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+    ports:
+      - "5080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Interface React de demonstração em http://localhost:5173
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_API_URL: http://localhost:5080
+    container_name: agentarchtecture-web
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
 
 volumes:
   redis-data:

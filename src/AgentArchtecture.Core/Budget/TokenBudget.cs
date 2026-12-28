@@ -12,7 +12,9 @@ public interface ITokenBudget
     int UsedInWindow(string userId);
 }
 
-public sealed class SlidingWindowTokenBudget(int limitPerWindow, TimeSpan window) : ITokenBudget
+public sealed class SlidingWindowTokenBudget(
+    int limitPerWindow, 
+    TimeSpan window) : ITokenBudget
 {
     private readonly Dictionary<string, Queue<(DateTimeOffset At, int Tokens)>> _usage = new();
     private readonly Lock _lock = new();

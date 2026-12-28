@@ -8,7 +8,11 @@ namespace AgentArchtecture.Cache;
 /// </summary>
 public sealed class SemanticCache(double threshold = 0.85, TimeSpan? ttl = null)
 {
-    private readonly List<(string Question, Dictionary<string, double> Vector, string Answer, DateTimeOffset Expires)> _entries = [];
+    private readonly List<(
+        string Question, 
+        Dictionary<string, double> Vector, 
+        string Answer, 
+        DateTimeOffset Expires)> _entries = [];
     private readonly TimeSpan _ttl = ttl ?? TimeSpan.FromHours(1);
 
     public int Hits { get; private set; }

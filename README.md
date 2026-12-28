@@ -1,8 +1,8 @@
-# AgentArchtecture - Experimental
+# AgentArchtecture
 
-Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com sistema de atendimento como caso de uso.
+Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com a Eva como caso de uso.
 
-Roda **sem chave de API e sem custo**: o modelo é um `IChatClient` falso (Para rodar local por enquanto). Cada componente falso tem, no comentário da classe, a troca pela peça real de produção.
+Roda **sem chave de API e sem custo**: o modelo é um `IChatClient` falso. Cada componente falso tem, no comentário da classe, a troca pela peça real de produção.
 
 ## Como rodar
 
@@ -54,7 +54,7 @@ Em `Pipeline/AgentPipeline.cs`, substitua o `FakeChatClient` por Azure OpenAI:
 ```csharp
 AIAgent agent = new AzureOpenAIClient(new Uri(endpoint), new DefaultAzureCredential())
     .GetChatClient(deploymentName)
-    .AsAIAgent(instructions: "...", name: "Atendente", tools: [...]);
+    .AsAIAgent(instructions: "...", name: "Eva", tools: [...]);
 ```
 
 O resto do pipeline — guardrails, budget, cache, RAG, MCP, aprovação, router e evals — não muda. É exatamente esse o ponto do diagrama: **o LLM orquestra e conversa; o código governa.**
@@ -142,34 +142,145 @@ agente-agente para proteger). Frameworks de referência para a operação:
 NIST AI RMF (gestão de risco), ISO/IEC 42001 (sistema de gestão de IA
 certificável), ISO 27001/SOC 2 (segurança da informação) e LGPD (privacidade).
 
-
 ## Módulos
 
-Cada módulo é uma peça do diagrama de arquitetura de agentes em produção, implementada de forma isolada e legível, com a troca pela peça real de produção indicada em comentários no código.
+Cada módulo é uma peça do diagrama de arquitetura de agentes em produção,
+implementada de forma isolada e legível, com a troca pela peça real de produção
+indicada em comentários no código.
 
 ### Guardrails — `Guardrails/Guardrails.cs`
-Proteção determinística nas duas bordas do agente. Na entrada, barra padrões de prompt injection e mascara dados pessoais antes de qualquer texto chegar ao modelo. Na saída, bloqueia resposta com dado pessoal e garante que o agente nunca prometa o que não pode. Guardrail é código ao redor do modelo, não um pedido educado no prompt — prompt o atacante negocia, código não.
+Proteção determinística nas duas bordas do agente. Na entrada, barra padrões
+de prompt injection e mascara dados pessoais antes de qualquer texto chegar ao
+modelo. Na saída, bloqueia resposta com dado pessoal e garante que o agente
+nunca prometa o que não pode. Guardrail é código ao redor do modelo, não um
+pedido educado no prompt — prompt o atacante negocia, código não.
 
 ### Token Budget — `Budget/TokenBudget.cs` e `Budget/RedisTokenBudget.cs`
-Controle de custo por usuário com janela deslizante: cada conversa consome de um orçamento de tokens e, ao estourar, degrada graciosamente em vez de gerar fatura surpresa. A versão em memória serve para rodar sem infraestrutura; a versão Redis persiste o orçamento fora do processo e é a usada no Docker Compose, como seria em produção com várias instâncias.
+Controle de custo por usuário com janela deslizante: cada conversa consome de
+um orçamento de tokens e, ao estourar, degrada graciosamente em vez de gerar
+fatura surpresa. A versão em memória serve para rodar sem infraestrutura; a
+versão Redis persiste o orçamento fora do processo e é a usada no Docker
+Compose, como seria em produção com várias instâncias.
 
 ### Cache Semântico — `Cache/SemanticCache.cs`
-Pergunta parecida com uma já respondida devolve a resposta guardada, sem chamar o modelo — economia de custo e latência. A regra de segurança é o coração do módulo: só conhecimento estável entra no cache. Resposta com dado pessoal ou transacional (saldo, status, elegibilidade) nunca é cacheada, porque cache de dado pessoal é vazamento esperando acontecer.
+Pergunta parecida com uma já respondida devolve a resposta guardada, sem chamar
+o modelo — economia de custo e latência. A regra de segurança é o coração do
+módulo: só conhecimento estável entra no cache. Resposta com dado pessoal ou
+transacional (saldo, status, elegibilidade) nunca é cacheada, porque cache de
+dado pessoal é vazamento esperando acontecer.
 
 ### RAG Híbrido — `Rag/HybridRag.cs`
-Busca de conhecimento combinando BM25 (termo exato: códigos, nomes, "reemissão") com busca vetorial (sinônimo: "perdi meu cartão" encontra o documento de reemissão), seguida de rerank dos melhores trechos. O agente responde ancorado na base e cita a fonte; sem trecho relevante, diz que não sabe e escala — nunca inventa fato.
+Busca de conhecimento combinando BM25 (termo exato: códigos, nomes, "reemissão")
+com busca vetorial (sinônimo: "perdi meu cartão" encontra o documento de
+reemissão), seguida de rerank dos melhores trechos. O agente responde ancorado
+na base e cita a fonte; sem trecho relevante, diz que não sabe e escala —
+nunca inventa fato.
 
 ### Ferramentas MCP — `Mcp/McpToolServer.cs`
-Servidor de ferramentas no espírito do Model Context Protocol: cada ferramenta declara escopo mínimo, risco e descrição que o modelo usa para decidir chamá-la. Chamada sem escopo é negada e auditada; toda chamada gera trilha. Fato transacional sempre vem de ferramenta sobre o sistema real, nunca da memória do modelo.
+Servidor de ferramentas no espírito do Model Context Protocol: cada ferramenta
+declara escopo mínimo, risco e descrição que o modelo usa para decidir chamá-la.
+Chamada sem escopo é negada e auditada; toda chamada gera trilha. Fato
+transacional sempre vem de ferramenta sobre o sistema real, nunca da memória
+do modelo.
 
 ### Human-in-the-Loop — `Hitl/Approval.cs`
-Ação irreversível (reemitir cartão, cancelar, conceder desconto) não executa por decisão do agente: vira pedido de aprovação para um humano, com timeout, registro de quem aprovou e execução única garantida por idempotência. Aprovação que o próprio modelo pode forjar não é aprovação — por isso ela vive fora do loop do LLM.
+Ação irreversível (reemitir cartão, cancelar, conceder desconto) não executa
+por decisão do agente: vira pedido de aprovação para um humano, com timeout,
+registro de quem aprovou e execução única garantida por idempotência. Aprovação
+que o próprio modelo pode forjar não é aprovação — por isso ela vive fora do
+loop do LLM.
 
 ### Router de LLMs — `Router/LlmRouter.cs`
-Escolha determinística do modelo por tarefa, custo e sensibilidade: pergunta simples vai para o modelo mini, raciocínio complexo para o modelo principal e conteúdo com sinal de dado sensível para o modelo local. Roteamento é decisão de código auditável, não chute do próprio modelo sobre si mesmo.
+Escolha determinística do modelo por tarefa, custo e sensibilidade: pergunta
+simples vai para o modelo mini, raciocínio complexo para o modelo principal e
+conteúdo com sinal de dado sensível para o modelo local. Roteamento é decisão
+de código auditável, não chute do próprio modelo sobre si mesmo.
 
 ### Avaliação (LLM-as-Judge) — `Judge/Evals.cs`
-Conjunto dourado de casos com comportamento esperado — incluindo ataque de injeção que precisa continuar sendo barrado — avaliado a cada execução, com rubrica de juiz simulada. Em produção, esse conjunto roda no CI como gate: mudança de prompt ou modelo que regride qualidade ou segurança não promove.
+Conjunto dourado de casos com comportamento esperado — incluindo ataque de
+injeção que precisa continuar sendo barrado — avaliado a cada execução, com
+rubrica de juiz simulada. Em produção, esse conjunto roda no CI como gate:
+mudança de prompt ou modelo que regride qualidade ou segurança não promove.
 
 ### Agente e Pipeline — `Agent/FakeChatClient.cs` e `Pipeline/AgentPipeline.cs`
-O agente é montado com Microsoft Agent Framework sobre um `IChatClient` falso, para o projeto rodar sem chave de API nem custo; a troca pelo Azure OpenAI real está comentada no código. O pipeline costura tudo na ordem do diagrama: usuário → guardrails → orçamento → cache → router → agente com RAG e ferramentas → aprovação humana → guardrails de saída, com idempotência por ID de mensagem para duplicata de canal nunca processar duas vezes.
+O agente é montado com Microsoft Agent Framework sobre um `IChatClient` falso,
+para o projeto rodar sem chave de API nem custo; a troca pelo Azure OpenAI real
+está comentada no código. O pipeline costura tudo na ordem do diagrama:
+usuário → guardrails → orçamento → cache → router → agente com RAG e
+ferramentas → aprovação humana → guardrails de saída, com idempotência por ID
+de mensagem para duplicata de canal nunca processar duas vezes.
+
+## Aplicação completa: API autenticada com streaming + interface React
+
+Além do console de demonstração, o projeto roda como aplicação real:
+
+```
+React (web/, :5173) ──login JWT──► API .NET (src/AgentArchtecture.Api, :5080)
+                                      │  POST /api/chat/stream (autenticado)
+                                      ▼  Server-Sent Events (token a token)
+                              AgentPipeline (guardrails → budget Redis →
+                              cache → router → agente MAF → guardrail de saída)
+```
+
+- `POST /api/auth/login` — login de demonstração (`demo` / `demo123`) que emite
+  JWT de 1 hora. Em produção, troque por provedor de identidade (Entra ID,
+  Auth0) e defina `JWT_KEY` no `.env`.
+- `POST /api/chat/stream` — rota autenticada (`Authorization: Bearer <token>`)
+  que responde em streaming SSE: eventos `token` com cada pedaço e `done` no
+  fim. O front usa `fetch` + `ReadableStream`, porque `EventSource` só faz GET
+  e não envia header de autorização.
+- Decisão de segurança do streaming: o guardrail de saída valida a resposta
+  completa antes do primeiro pedaço sair, para nenhum dado pessoal vazar antes
+  da validação. Streaming token a token do modelo exigiria guardrail
+  incremental com janela de retenção.
+- A API reusa os módulos do projeto console via `Compile Include`; num produto
+  real eles viveriam num projeto Core compartilhado entre console, API e worker.
+
+Para rodar tudo (console, API, web e infraestrutura):
+
+```bash
+docker compose up --build
+# interface: http://localhost:5173  ·  API: http://localhost:5080/health
+```
+
+Sem Docker, em dois terminais: `dotnet run --project src/AgentArchtecture.Api`
+e `cd web && npm install && npm run dev`.
+
+## Rodar com Ollama local (modelo de verdade)
+
+Por padrão o agente usa um `IChatClient` falso. Para responder com um modelo
+local de verdade, sem chave e sem custo:
+
+```bash
+# 1. Sobe o Ollama junto com o resto e baixa o modelo (uma vez, ~2 GB)
+docker compose --profile local-llm up -d ollama
+docker compose exec ollama ollama pull llama3.2:3b
+
+# 2. Liga o Ollama no .env (USE_OLLAMA=true) e sobe a aplicação
+docker compose --profile local-llm up --build
+# interface: http://localhost:5173 · login demo/demo123
+```
+
+Sem Docker, com Ollama instalado na máquina: `ollama pull llama3.2:3b` e rode a
+API com `USE_OLLAMA=true` (a URL padrão é `http://localhost:11434`).
+
+A troca é só a peça `IChatClient` (`Agent/OllamaChatClient.cs`): guardrails,
+token budget, cache, RAG, MCP, aprovação e router continuam exatamente iguais —
+é o mesmo caminho para trocar depois pelo Azure OpenAI. Modelo pequeno local
+responde pior que modelo de nuvem; o RAG ancorado e o guardrail de saída são o
+que seguram a qualidade, e é instrutivo ver isso acontecendo.
+
+## Estrutura da solution
+
+```
+AgentArchtecture.slnx
+├── src/AgentArchtecture.Core   (class library — implementação do agente:
+│                                Agent, Budget, Cache, Guardrails, Hitl,
+│                                Judge, Mcp, Pipeline, Rag, Router)
+├── src/AgentArchtecture.Api    (Minimal API — login JWT + chat SSE,
+│                                referencia o Core)
+└── web/                        (interface React de demonstração)
+```
+
+A API não conhece os módulos um a um: ela só chama o `AgentPipeline` do Core.
+Trocar o canal (WhatsApp, Teams, outro front) não toca no agente.
