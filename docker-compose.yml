@@ -1,0 +1,95 @@
+# AgentArchtecture — stack local completa
+#
+# Uso:
+#   docker compose up --build          # app + Redis + Qdrant + RabbitMQ
+#   docker compose --profile local-llm up --build   # + Ollama (modelo local)
+#   docker compose down                # para tudo (volumes preservados)
+#   docker compose down -v             # para tudo e apaga os dados locais
+#
+# Portas no host:
+#   Redis      localhost:6379
+#   Qdrant     localhost:6333 (REST/dashboard) e 6334 (gRPC)
+#   RabbitMQ   localhost:5672 (AMQP) e http://localhost:15672 (management, guest/guest)
+#   Ollama     localhost:11434 (só com o profile local-llm)
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: agentarchtecture-app
+    environment:
+      # Token budget real no Redis (sem esta variável, o app usa memória)
+      REDIS_CONNECTION: redis:6379
+      # Componentes disponíveis para as próximas peças reais:
+      QDRANT_URL: http://qdrant:6333
+      RABBITMQ_CONNECTION: amqp://guest:guest@rabbitmq:5672
+      OLLAMA_URL: http://ollama:11434
+      # Para trocar o modelo falso pelo Azure OpenAI real, preencha no .env:
+      AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
+      AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      rabbitmq:
+        condition: service_healthy
+
+  # Módulo 3 — Token budget (janela deslizante) e cache/idempotência futuros
+  redis:
+    image: redis:7-alpine
+    container_name: agentarchtecture-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Módulos 5 e 6 — Banco vetorial para cache semântico e RAG
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: agentarchtecture-qdrant
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant-data:/qdrant/storage
+
+  # Módulo 1 — Fila do canal (webhook → fila → agente), como MassTransit/RabbitMQ na Eva
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: agentarchtecture-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Módulo 9 — Rota Local do router de LLMs (opcional, pesado: baixe um modelo depois)
+  # Uso: docker compose --profile local-llm up --build
+  #      docker compose exec ollama ollama pull llama3.2:3b
+  ollama:
+    image: ollama/ollama:latest
+    container_name: agentarchtecture-ollama
+    profiles: ["local-llm"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+
+volumes:
+  redis-data:
+  qdrant-data:
+  rabbitmq-data:
+  ollama-data:
