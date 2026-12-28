@@ -1,4 +1,4 @@
-# AgentArchtecture
+# AgentArchtecture - Experimental
 
 Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com sistema de atendimento como caso de uso.
 
