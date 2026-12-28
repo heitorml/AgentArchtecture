@@ -11,7 +11,7 @@ async Task Show(string title, string messageId, string text)
 {
     Console.WriteLine($"\n=== {title} ===");
     Console.WriteLine($"Usuário: {text}");
-    Console.WriteLine($"Eva: {await pipeline.HandleMessageAsync(messageId, user, text)}");
+    Console.WriteLine($"Atendente: {await pipeline.HandleMessageAsync(messageId, user, text)}");
 }
 
 await Show("Módulo 9+6 — pergunta simples vai para rota Mini com RAG", "msg-1",

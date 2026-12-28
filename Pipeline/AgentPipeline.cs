@@ -89,8 +89,8 @@ public sealed class AgentPipeline
 
         // Módulo 4 — agente do Microsoft Agent Framework
         AIAgent agent = new FakeChatClient(decision.Route.ToString()).AsAIAgent(
-            instructions: "Você é a Eva, assistente de atendimento. Responda só com fatos do contexto ou das ferramentas. Se não souber, diga que não sabe e escale para humano.",
-            name: "Eva",
+            instructions: "Você é um assistente de atendimento. Responda só com fatos do contexto ou das ferramentas. Se não souber, diga que não sabe e escale para humano.",
+            name: "Gabi",
             tools: [AIFunctionFactory.Create(ConsultarStatus)]);
 
         var response = await agent.RunAsync(prompt);

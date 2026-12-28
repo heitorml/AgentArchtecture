@@ -61,7 +61,7 @@ services:
     volumes:
       - qdrant-data:/qdrant/storage
 
-  # Módulo 1 — Fila do canal (webhook → fila → agente), como MassTransit/RabbitMQ na Eva
+  # Módulo 1 — Fila do canal (webhook → fila → agente), como MassTransit/RabbitMQ no Assistente
   rabbitmq:
     image: rabbitmq:3-management-alpine
     container_name: agentarchtecture-rabbitmq
