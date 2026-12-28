@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using AgentArchtecture.Agent;
 using AgentArchtecture.Budget;
 using AgentArchtecture.Cache;
@@ -7,8 +6,11 @@ using AgentArchtecture.Hitl;
 using AgentArchtecture.Mcp;
 using AgentArchtecture.Rag;
 using AgentArchtecture.Router;
+using AgentArchtecture.Telemetry;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using System.ComponentModel;
+using System.Diagnostics;
 
 namespace AgentArchtecture.Pipeline;
 
@@ -64,17 +66,30 @@ public sealed class AgentPipeline
     /// <summary>Módulo 1 — idempotência: mesma mensagem nunca processa duas vezes.</summary>
     public async Task<string> HandleMessageAsync(string messageId, string userId, string text)
     {
+        using var activity = AgentTelemetry.ActivitySource.StartActivity("agent.handle_message");
+        var stopwatch = Stopwatch.StartNew();
+        AgentTelemetry.Messages.Add(1);
+
         if (!_processedMessageIds.Add(messageId))
             return "(duplicada ignorada — idempotência)";
 
         // Módulo 2 — guardrail de entrada
         var input = _guardrails.CheckInput(text);
         if (!input.Allowed)
+        {
+            AgentTelemetry.GuardrailBlocks.Add(1, 
+                new KeyValuePair<string, object?>("stage", "input"));
+
             return $"Não posso ajudar com isso ({input.Reason}). Posso ajudar com atendimento e credenciamento.";
+        }
 
         // Módulo 5 — cache semântico (só conhecimento estável)
         var cached = _cache.TryGet(input.SanitizedText);
-        if (cached is not null) return cached + " (cache semântico)";
+        if (cached is not null) 
+        { 
+            AgentTelemetry.CacheHits.Add(1);
+            return cached + " (cache semântico)"; 
+        }
 
         // Módulo 3 — token budget
         var estimated = FakeChatClient.EstimateTokens(input.SanitizedText) + 200;
@@ -110,16 +125,24 @@ public sealed class AgentPipeline
         var answer = response.Text;
 
         _budget.RegisterUsage(userId, estimated);
+        AgentTelemetry.Tokens.Add(estimated,
+                new KeyValuePair<string, object?>("route", decision.Route.ToString()));
+                activity?.SetTag("agent.route", decision.Route.ToString());
 
         // Módulo 2 — guardrail de saída
         var output = _guardrails.CheckOutput(answer);
         if (!output.Allowed)
+        {
+            AgentTelemetry.GuardrailBlocks.Add(1,
+                new KeyValuePair<string, object?>("stage", "output"));
             return "Não consegui formular uma resposta segura. Um atendente humano vai te ajudar.";
+        }
 
         // Cacheia só resposta institucional curta (conhecimento estável)
         if (decision.Route == ModelRoute.Mini)
             _cache.Store(input.SanitizedText, output.SanitizedText);
 
+        AgentTelemetry.Latency.Record(stopwatch.Elapsed.TotalMilliseconds);
         return output.SanitizedText + $" [rota: {decision.Route} — {decision.Reason}]";
     }
 

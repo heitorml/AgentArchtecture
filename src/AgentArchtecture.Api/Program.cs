@@ -1,3 +1,8 @@
+using AgentArchtecture.Telemetry;
+using OpenTelemetry.Logs;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -11,9 +16,28 @@ using Microsoft.IdentityModel.Tokens;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Monitoramento genérico (OpenTelemetry/OTLP): o destino — Datadog,
+// Application Insights ou Kibana/Elastic — é escolhido por configuração
+// (OTEL_EXPORTER_OTLP_ENDPOINT), sem mudar uma linha de código.
+builder.Logging.AddOpenTelemetry(logging => logging.AddOtlpExporter());
+builder.Services.AddOpenTelemetry()
+    .ConfigureResource(resource => resource.AddService("agentarchtecture-api"))
+    .WithTracing(tracing => tracing
+        .AddSource(AgentTelemetry.SourceName)
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddOtlpExporter())
+    .WithMetrics(metrics => metrics
+        .AddMeter(AgentTelemetry.SourceName)
+        .AddAspNetCoreInstrumentation()
+        .AddHttpClientInstrumentation()
+        .AddRuntimeInstrumentation()
+        .AddOtlpExporter());
+
 var jwtKey = builder.Configuration["Jwt:Key"]
     ?? "chave-de-demonstracao-troque-em-producao-0123456789";
 var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey));
+
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

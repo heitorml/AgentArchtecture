@@ -78,6 +78,10 @@ services:
       OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
       USE_OLLAMA: ${USE_OLLAMA:-false}
       OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      # Monitoramento genérico: aponte para o coletor do Datadog,
+      # Application Insights ou Elastic/Kibana. Vazio = sem exportação.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_SERVICE_NAME: agentarchtecture-api
     ports:
       - "5080:8080"
     extra_hosts:
@@ -98,8 +102,59 @@ services:
     depends_on:
       - api
 
+  # Monitoramento (profile observability): Elasticsearch + Kibana + APM Server.
+  # Uso: docker compose --profile observability up --build
+  #      e no .env: OTEL_EXPORTER_OTLP_ENDPOINT=http://apm-server:8200
+  # Kibana em http://localhost:5601 (APM > Services > agentarchtecture-api)
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: agentarchtecture-elasticsearch
+    profiles: ["observability"]
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    container_name: agentarchtecture-kibana
+    profiles: ["observability"]
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "127.0.0.1:5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  # Recebe OTLP da API (traces, métricas e logs) e grava no Elasticsearch;
+  # é a ponte entre o OpenTelemetry genérico e o Kibana.
+  apm-server:
+    image: docker.elastic.co/apm/apm-server:8.17.0
+    container_name: agentarchtecture-apm-server
+    profiles: ["observability"]
+    command: >
+      apm-server -e
+      -E apm-server.host=0.0.0.0:8200
+      -E output.elasticsearch.hosts=["http://elasticsearch:9200"]
+    ports:
+      - "127.0.0.1:8200:8200"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
 volumes:
   redis-data:
   qdrant-data:
   rabbitmq-data:
   ollama-data:
+  elasticsearch-data:
