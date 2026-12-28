@@ -1,6 +1,6 @@
 # AgentArchtecture
 
-Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com a Eva como caso de uso.
+Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com um assistente de atendimento como caso de uso.
 
 Roda **sem chave de API e sem custo**: o modelo é um `IChatClient` falso. Cada componente falso tem, no comentário da classe, a troca pela peça real de produção.
 
@@ -54,7 +54,7 @@ Em `Pipeline/AgentPipeline.cs`, substitua o `FakeChatClient` por Azure OpenAI:
 ```csharp
 AIAgent agent = new AzureOpenAIClient(new Uri(endpoint), new DefaultAzureCredential())
     .GetChatClient(deploymentName)
-    .AsAIAgent(instructions: "...", name: "Eva", tools: [...]);
+    .AsAIAgent(instructions: "...", name: "Atendente", tools: [...]);
 ```
 
 O resto do pipeline — guardrails, budget, cache, RAG, MCP, aprovação, router e evals — não muda. É exatamente esse o ponto do diagrama: **o LLM orquestra e conversa; o código governa.**
@@ -284,3 +284,35 @@ AgentArchtecture.slnx
 
 A API não conhece os módulos um a um: ela só chama o `AgentPipeline` do Core.
 Trocar o canal (WhatsApp, Teams, outro front) não toca no agente.
+
+## Monitoramento genérico (OpenTelemetry)
+
+A aplicação emite traces, métricas e logs no padrão **OpenTelemetry (OTLP)** —
+o código não conhece o fornecedor; o destino é configuração:
+
+| Destino | Como integrar |
+|---|---|
+| Datadog | `OTEL_EXPORTER_OTLP_ENDPOINT=http://<datadog-agent>:4318` (o Agent recebe OTLP nativamente) |
+| Application Insights | Coletor OpenTelemetry com exporter `azuremonitor`, ou pacote `Azure.Monitor.OpenTelemetry.AspNetCore` com a connection string |
+| Kibana / Elastic | `OTEL_EXPORTER_OTLP_ENDPOINT=http://<elastic-apm-server>:8200` (APM Server recebe OTLP) |
+
+Instrumentação automática: ASP.NET Core (rotas), HttpClient (chamadas ao
+Ollama/modelo) e runtime .NET (GC, threads). Métricas de negócio do agente em
+`Core/Telemetry/AgentTelemetry.cs`: `agent.messages`, `agent.guardrail.blocks`
+(por estágio), `agent.cache.hits`, `agent.tokens` (por rota) e
+`agent.latency.ms`, além do span `agent.handle_message` com a rota escolhida.
+
+Regra de privacidade: pergunta, resposta e dado pessoal nunca viram atributo de
+span ou log — telemetria também é superfície de vazamento (LGPD). Sem
+`OTEL_EXPORTER_OTLP_ENDPOINT`, nada é exportado e a aplicação roda igual.
+
+### Kibana local (profile observability)
+
+```bash
+# no .env: OTEL_EXPORTER_OTLP_ENDPOINT=http://apm-server:8200
+docker compose --profile observability up --build
+# Kibana: http://localhost:5601 → Observability → APM → agentarchtecture-api
+```
+
+Sobe Elasticsearch, Kibana e APM Server (a ponte OTLP → Elastic). Segurança
+desligada e heap pequeno: é ambiente de estudo local, nunca exponha assim.
