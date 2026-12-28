@@ -54,7 +54,7 @@ Em `Pipeline/AgentPipeline.cs`, substitua o `FakeChatClient` por Azure OpenAI:
 ```csharp
 AIAgent agent = new AzureOpenAIClient(new Uri(endpoint), new DefaultAzureCredential())
     .GetChatClient(deploymentName)
-    .AsAIAgent(instructions: "...", name: "Eva", tools: [...]);
+    .AsAIAgent(instructions: "...", name: "App", tools: [...]);
 ```
 
 O resto do pipeline — guardrails, budget, cache, RAG, MCP, aprovação, router e evals — não muda. É exatamente esse o ponto do diagrama: **o LLM orquestra e conversa; o código governa.**
