@@ -1,6 +1,6 @@
-# AgentArchtecture
+# AgentArchtecture - Experimental
 
-Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com a Eva como caso de uso.
+Projeto .NET que demonstra, peça por peça, o diagrama de **arquitetura de agentes em produção** do curso — na stack do Heitor: **.NET 10 + Microsoft Agent Framework**, com a sistema de atendimento como caso de uso.
 
 Roda **sem chave de API e sem custo**: o modelo é um `IChatClient` falso. Cada componente falso tem, no comentário da classe, a troca pela peça real de produção.
 
